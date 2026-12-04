@@ -2,7 +2,8 @@
 
 Run against a disposable checkout of exact FFmpeg n8.1.3. VP9 is the
 unmodified upstream diff; Vorbis is a version-specific semantic backport.
-EXIF is deliberately blocked until prerequisite differences are resolved.
+EXIF uses the exact maintenance-release file, including its prerequisite
+entry budget, chain guard and cleanup changes. No other source is upgraded.
 """
 import hashlib
 import pathlib
@@ -11,6 +12,15 @@ import sys
 
 ROOT = pathlib.Path(sys.argv[1]).resolve()
 PIN = "1041abdc962f4cc4f394aa8de9dc5236c0c3b9e7"
+EXIF_PIN = "b591b1fc0f69af869a2462963b96ef8aeeb456b6"
+EXIF_BLOB = "8e6be4b24b1b8e31826ed016aa0655a42e4ef7e4"
+EXIF_PATH = "libavcodec/exif.c"
+EXIF_HEADERS = {
+    "libavcodec/exif.h": "1824a38d1cbd1092356191cf18b6828471594a3f",
+    "libavcodec/exif_internal.h": "c0d2b3ef62c175a7ecd3a23e05fe522cff5dfb86",
+    "libavcodec/tiff_common.h": "67f23bd4fac1186363f4f5196e030f3c2b1c1444",
+    "libavcodec/bytestream.h": "9c13a2791b1dab7d244927074c7d54a071535133",
+}
 BLOBS = {
     "libavcodec/vorbis_parser.c": "88b81fcb53cd2e2a4d39199dc1debb37556c0ae1",
     "libavcodec/exif.c": "e422b28b8dc2c20a388769b0eda599d2100842fa",
@@ -32,6 +42,18 @@ for path, expected in BLOBS.items():
     if git("hash-object", path) != expected:
         raise RuntimeError("Unexpected upstream blob: " + path)
 
+# Require exact maintenance source and unchanged interfaces, not a moving tag.
+if git("rev-parse", EXIF_PIN + ":" + EXIF_PATH) != EXIF_BLOB:
+    raise RuntimeError("Unexpected stable EXIF blob")
+for path, expected in EXIF_HEADERS.items():
+    if git("hash-object", path) != expected or git("rev-parse", EXIF_PIN + ":" + path) != expected:
+        raise RuntimeError("EXIF interface differs: " + path)
+# tiff_common.c differs in metadata formatting helpers; intentionally keep
+# it unchanged for this scoped experiment. Compile/link/runtime follow-up.
+if git("hash-object", "libavcodec/tiff_common.c") != "265f843031b6a6eb4fe5d27a8bf8a8953ec9316f":
+    raise RuntimeError("Unexpected TIFF implementation")
+exif_bytes = subprocess.check_output(["git", "-C", str(ROOT), "cat-file", "blob", EXIF_BLOB])
+
 # n8.1.3 owns a separately allocated parse context. Upstream's newer
 # extradata_parsed guard is inside that allocation and cannot survive an
 # unsuccessful init here. Store the one-shot attempt on the parser owner.
@@ -46,12 +68,15 @@ changed = replace_once(changed,
 git("apply", "--check", "-", input=VP9_PATCH.encode())
 p.write_text(changed)
 git("apply", "-", input=VP9_PATCH.encode())
+(ROOT / EXIF_PATH).write_bytes(exif_bytes)
+if git("hash-object", EXIF_PATH) != EXIF_BLOB:
+    raise RuntimeError("EXIF copied blob mismatch")
 git("diff", "--check")
-expected = {"libavcodec/vorbis_parser.c", "libavcodec/vp9.c"}
+expected = {"libavcodec/vorbis_parser.c", "libavcodec/vp9.c", EXIF_PATH}
 if set(git("diff", "--name-only").splitlines()) != expected:
     raise RuntimeError("Unexpected changed files")
 for path in sorted(expected):
     data = (ROOT / path).read_bytes()
     print(f"A2_SOURCE path={path} blob={git('hash-object', path)} sha256={hashlib.sha256(data).hexdigest()}")
-print("A2_EXIF status=BLOCKED prerequisites=IFD-entry-budget-and-call-site-drift")
+print("A2_EXIF status=STABLE_SOURCE_STAGED provenance=" + EXIF_PIN + " blob=" + EXIF_BLOB)
 print("A2_READY_FOR_APPLE_REBUILD=0")
