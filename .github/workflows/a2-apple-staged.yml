@@ -1,0 +1,163 @@
+name: A2 Security staged Apple rebuild (not release)
+
+on:
+  pull_request:
+    branches:
+      - diag/a2-build-integration-20261204
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: apolo-ffmpeg-staged-build
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'diag/a2-apple-staged-20261204'
+    name: Rebuild Apple XCFrameworks and publish a review branch
+    runs-on: macos-15-intel
+    timeout-minutes: 350
+    steps:
+      - name: Checkout selected source ref
+        uses: actions/checkout@v6.0.2
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha }}
+
+      - name: Confirm authorized source base
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(git merge-base HEAD f0bff4d9d8507aa12cccb0fc687a0a33642383de)" = f0bff4d9d8507aa12cccb0fc687a0a33642383de
+          expected="$(printf '%s\n' .github/workflows/a2-apple-staged.yml Scripts/a2-apple-extra-gates.py)"
+          test "$(git diff --name-only f0bff4d9d8507aa12cccb0fc687a0a33642383de HEAD)" = "$expected"
+          test "$(git hash-object build.sh)" = c2d370d8c6b3e041fb9e2685871e6a3ad1c1d8e7
+          test "$(git hash-object BUILD-INFO.txt)" = 4905264fa4a3d4a8262af3b23fe9c40d4dcd0c5b
+
+      - name: Set up Xcode
+        uses: maxim-lobanov/setup-xcode@v1.7.0
+        with:
+          xcode-version: latest-stable
+
+      - name: Install build dependencies
+        run: |
+          brew install autoconf automake libtool pkg-config meson ninja nasm
+
+      - name: Toolchain identity
+        run: |
+          xcodebuild -version
+          swift --version
+          xcrun --sdk iphonesimulator --show-sdk-path
+
+      - name: Capture inherited A1 export baseline
+        run: python3 Scripts/a2-apple-extra-gates.py capture
+
+      - name: Rebuild frameworks from pinned upstream and current patches
+        run: ./build.sh
+
+      - name: Verify final source images and provenance
+        run: |
+          set -euo pipefail
+          test "$(git -C build/ffmpeg-src rev-parse HEAD)" = 1041abdc962f4cc4f394aa8de9dc5236c0c3b9e7
+          test "$(git -C build/ffmpeg-src hash-object libavcodec/vorbis_parser.c)" = 6f33a5d102305443084e31bc2e39a11e5140ee8e
+          test "$(git -C build/ffmpeg-src hash-object libavcodec/exif.c)" = 8e6be4b24b1b8e31826ed016aa0655a42e4ef7e4
+          test "$(git -C build/ffmpeg-src hash-object libavcodec/vp9.c)" = 932a7e9e9a1007d39d0462a5f5b930c190e4422d
+          grep -Fx "Repo HEAD  $(git rev-parse HEAD)" BUILD-INFO.txt
+          grep -F 'patches/a2-security.patch  sha256' BUILD-INFO.txt
+          python3 - <<'PY'
+          import pathlib, re
+          text = pathlib.Path("BUILD-INFO.txt").read_text()
+          configs = [line for line in text.splitlines() if re.match(r"^(ios|isimulator|tvos|tvsimulator|xros|xrsimulator|macos)-", line) and "--enable-decoder" in line]
+          assert len(configs) == 10
+          for line in configs:
+              for flag in ("--enable-muxer=mp4", "--enable-decoder=eac3", "--enable-decoder=vorbis", "--enable-decoder=vp9", "--disable-network"):
+                  assert flag in line, (flag, line.split(":")[0])
+          print("A2_FINAL_SOURCE_GATE=PASS configurations=10")
+          PY
+
+      - name: Verify exports and shipped dSYM UUIDs
+        run: python3 Scripts/a2-apple-extra-gates.py verify
+
+      - name: Verify build record and shipped XCFramework metadata
+        run: |
+          # This gate runs on freshly rebuilt outputs (never on stale checked-in binaries).
+          # Do not publish a review branch if bundle minimums exceed SwiftPM floors.
+          python3 Scripts/validate-apolo-baseline.py \
+            --strict-deployment \
+            --report-json apolo-baseline.json
+
+      - name: Verify all Apple Mach-O minimums, framework signatures and binary hashes
+        run: |
+          python3 Scripts/validate-apple-artifacts.py \
+            --strict-deployment \
+            --report-json apple-artifacts.json
+
+      - name: Verify macOS framework dynamic linkage
+        run: |
+          python3 Scripts/validate-macho-links.py \
+            --platform macos \
+            --report-json macos-linkage.json
+
+      - name: Resolve and compile rebuilt iOS Simulator package
+        run: |
+          set -o pipefail
+          xcodebuild -resolvePackageDependencies \
+            -scheme AetherFFmpegBuild \
+            -destination 'generic/platform=iOS Simulator'
+          xcodebuild build \
+            -scheme AetherFFmpegBuild \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath .build/ApoloStaged \
+            ARCHS=arm64 ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO
+
+      - name: Run original macOS regression suite on rebuilt frameworks
+        run: |
+          set -o pipefail
+          xcodebuild test \
+            -scheme FFmpegBuild-Package \
+            -destination 'platform=macOS' \
+            -derivedDataPath .build/ApoloStaged \
+            CODE_SIGNING_ALLOWED=NO \
+            -test-timeouts-enabled YES \
+            -default-test-execution-time-allowance 120 \
+            -maximum-test-execution-time-allowance 300
+
+      - name: Store small audit reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: a2-apple-rebuild-validation
+          path: |
+            apolo-baseline.json
+            apple-artifacts.json
+            macos-linkage.json
+            a2-abi-baseline.json
+            a2-apple-extra.json
+          if-no-files-found: warn
+          retention-days: 30
+
+      - name: Publish validated binaries only to a review branch
+        env:
+          RUN_NUMBER: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          # Deliberately don't push rebuilt frameworks onto apolo-union/main.
+          # This job creates a reviewable branch after *every gate* above
+          # has passed. A separate human-reviewed PR and iPhone QA are required.
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A Sources BUILD-INFO.txt
+          if git diff --cached --quiet; then
+            echo "Expected new binary/provenance changes; refusing publication"
+            exit 1
+          fi
+          BRANCH="build/a2-security-${RUN_NUMBER}"
+          git switch -c "$BRANCH"
+          git commit -m "build: rebuilt ApoloFFmpeg xcframeworks and matching provenance"
+          git push origin "HEAD:refs/heads/$BRANCH"
+          echo "Review branch: $BRANCH"
+          echo "Never merge it before binary/feature CI and physical device QA"
