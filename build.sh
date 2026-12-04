@@ -1650,7 +1650,51 @@ echo "║  VideoToolbox HW + Metal ready      ║"
 echo "║  Linkage: ${LINKAGE}                     ║"
 echo "╚══════════════════════════════════════╝"
 
+# A2_SECURITY_FUNCTION_BEGIN
+# Exact source images from A2 preflight and benign functional A/B (#13-15).
+# Vorbis semantic backport; EXIF from stable n8.1.4; VP9 exact upstream diff.
+patch_ffmpeg_a2_security() {
+    local file actual before after old_count=0 new_count=0
+    local pin="1041abdc962f4cc4f394aa8de9dc5236c0c3b9e7"
+    local patch="${SCRIPT_DIR}/patches/a2-security.patch"
+    local -a paths old_blobs new_blobs
+    paths=(libavcodec/vorbis_parser.c libavcodec/exif.c libavcodec/vp9.c)
+    old_blobs=(88b81fcb53cd2e2a4d39199dc1debb37556c0ae1 e422b28b8dc2c20a388769b0eda599d2100842fa f8289bbaba990c9669af7f2439f484d38d460df0)
+    new_blobs=(6f33a5d102305443084e31bc2e39a11e5140ee8e 8e6be4b24b1b8e31826ed016aa0655a42e4ef7e4 932a7e9e9a1007d39d0462a5f5b930c190e4422d)
+    [[ "$(git -C "${FFMPEG_SRC}" rev-parse HEAD)" == "$pin" ]] || { echo "A2: wrong upstream pin" >&2; return 1; }
+    local i
+    for i in 1 2 3; do
+        file="${paths[$i]}"
+        actual="$(git -C "${FFMPEG_SRC}" hash-object "$file")" || return 1
+        before="${old_blobs[$i]}"
+        after="${new_blobs[$i]}"
+        if [[ "$actual" == "$before" ]]; then
+            old_count=$((old_count + 1))
+        elif [[ "$actual" == "$after" ]]; then
+            new_count=$((new_count + 1))
+        else
+            echo "A2: unexpected source image $file" >&2
+            return 1
+        fi
+    done
+    if [[ "$old_count" == 3 ]]; then
+        git -C "${FFMPEG_SRC}" apply --check "$patch" || return 1
+        git -C "${FFMPEG_SRC}" apply "$patch" || return 1
+    elif [[ "$new_count" != 3 ]]; then
+        echo "A2: partial candidate; refuse mixed source" >&2
+        return 1
+    fi
+    for i in 1 2 3; do
+        file="${paths[$i]}"
+        actual="$(git -C "${FFMPEG_SRC}" hash-object "$file")" || return 1
+        [[ "$actual" == "${new_blobs[$i]}" ]] || { echo "A2: postimage mismatch $file" >&2; return 1; }
+        echo "A2_BUILD_SOURCE $file $actual"
+    done
+}
+# A2_SECURITY_FUNCTION_END
+
 fetch_ffmpeg
+patch_ffmpeg_a2_security
 patch_ffmpeg
 patch_ffmpeg_pgssub
 patch_ffmpeg_visionos
