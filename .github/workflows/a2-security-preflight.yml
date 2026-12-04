@@ -1,0 +1,31 @@
+name: A2 Security source preflight (not release)
+
+on:
+  pull_request:
+    branches:
+      - build/apolo-ffmpeg-44963150138
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  source-preflight:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6.0.2
+      - name: Retrieve exact FFmpeg source
+        run: |
+          set -euo pipefail
+          git clone --depth 1 --branch n8.1.3 https://github.com/FFmpeg/FFmpeg.git "$RUNNER_TEMP/a2-ffmpeg"
+          test "$(git -C "$RUNNER_TEMP/a2-ffmpeg" rev-parse HEAD)" = 1041abdc962f4cc4f394aa8de9dc5236c0c3b9e7
+      - name: Verify and stage two source candidates
+        run: python3 Scripts/a2-security-preflight.py "$RUNNER_TEMP/a2-ffmpeg"
+      - name: Compile affected source objects (Linux only)
+        working-directory: ${{ runner.temp }}/a2-ffmpeg
+        run: |
+          set -euo pipefail
+          ./configure --disable-everything --disable-programs --disable-doc --disable-x86asm --enable-parser=vorbis --enable-decoder=vp9
+          make -j2 libavcodec/vorbis_parser.o libavcodec/vp9.o
+          echo 'A2_OBJECTS_COMPILED=2; EXIF=BLOCKED; APPLE_REBUILD_READY=0'
