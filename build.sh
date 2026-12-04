@@ -1654,7 +1654,7 @@ echo "╚═══════════════════════�
 # Exact source images from A2 preflight and benign functional A/B (#13-15).
 # Vorbis semantic backport; EXIF from stable n8.1.4; VP9 exact upstream diff.
 patch_ffmpeg_a2_security() {
-    local path actual before after old_count=0 new_count=0
+    local file actual before after old_count=0 new_count=0
     local pin="1041abdc962f4cc4f394aa8de9dc5236c0c3b9e7"
     local patch="${SCRIPT_DIR}/patches/a2-security.patch"
     local -a paths old_blobs new_blobs
@@ -1664,8 +1664,8 @@ patch_ffmpeg_a2_security() {
     [[ "$(git -C "${FFMPEG_SRC}" rev-parse HEAD)" == "$pin" ]] || { echo "A2: wrong upstream pin" >&2; return 1; }
     local i
     for i in 1 2 3; do
-        path="${paths[$i]}"
-        actual="$(git -C "${FFMPEG_SRC}" hash-object "$path")" || return 1
+        file="${paths[$i]}"
+        actual="$(git -C "${FFMPEG_SRC}" hash-object "$file")" || return 1
         before="${old_blobs[$i]}"
         after="${new_blobs[$i]}"
         if [[ "$actual" == "$before" ]]; then
@@ -1673,7 +1673,7 @@ patch_ffmpeg_a2_security() {
         elif [[ "$actual" == "$after" ]]; then
             new_count=$((new_count + 1))
         else
-            echo "A2: unexpected source image $path" >&2
+            echo "A2: unexpected source image $file" >&2
             return 1
         fi
     done
@@ -1685,10 +1685,10 @@ patch_ffmpeg_a2_security() {
         return 1
     fi
     for i in 1 2 3; do
-        path="${paths[$i]}"
-        actual="$(git -C "${FFMPEG_SRC}" hash-object "$path")" || return 1
-        [[ "$actual" == "${new_blobs[$i]}" ]] || { echo "A2: postimage mismatch $path" >&2; return 1; }
-        echo "A2_BUILD_SOURCE $path $actual"
+        file="${paths[$i]}"
+        actual="$(git -C "${FFMPEG_SRC}" hash-object "$file")" || return 1
+        [[ "$actual" == "${new_blobs[$i]}" ]] || { echo "A2: postimage mismatch $file" >&2; return 1; }
+        echo "A2_BUILD_SOURCE $file $actual"
     done
 }
 # A2_SECURITY_FUNCTION_END
