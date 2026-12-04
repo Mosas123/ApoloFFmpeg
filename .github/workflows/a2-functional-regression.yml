@@ -1,0 +1,45 @@
+name: A2 Security benign functional A-B (not release)
+
+on:
+  pull_request:
+    branches:
+      - diag/a2-security-exif-20261204
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  functional:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6.0.2
+      - name: Install fixture generator and toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg build-essential pkg-config
+      - name: Retrieve exact sources and stage candidate
+        run: |
+          set -euo pipefail
+          git clone --depth 1 --branch n8.1.3 https://github.com/FFmpeg/FFmpeg.git "$RUNNER_TEMP/a2-base"
+          test "$(git -C "$RUNNER_TEMP/a2-base" rev-parse HEAD)" = 1041abdc962f4cc4f394aa8de9dc5236c0c3b9e7
+          git -C "$RUNNER_TEMP/a2-base" worktree add --detach "$RUNNER_TEMP/a2-candidate" HEAD
+          git -C "$RUNNER_TEMP/a2-candidate" fetch --depth 1 origin refs/tags/n8.1.4
+          test "$(git -C "$RUNNER_TEMP/a2-candidate" rev-parse 'FETCH_HEAD^{commit}')" = b591b1fc0f69af869a2462963b96ef8aeeb456b6
+          python3 Scripts/a2-security-preflight.py "$RUNNER_TEMP/a2-candidate"
+          test -z "$(git -C "$RUNNER_TEMP/a2-base" status --porcelain)"
+      - name: Generate identical benign inputs
+        run: python3 Scripts/a2-functional-regression.py generate "$RUNNER_TEMP/a2-fixtures"
+      - name: Build and link both native Linux variants
+        run: |
+          set -euo pipefail
+          for arm in base candidate; do
+            cd "$RUNNER_TEMP/a2-$arm"
+            ./configure --disable-everything --disable-doc --disable-x86asm --disable-network --disable-autodetect --disable-debug --disable-ffplay --disable-ffprobe --enable-ffmpeg --enable-protocol=file --enable-demuxer=ogg,matroska --enable-decoder=vorbis,vp9 --enable-parser=vorbis,vp9 --enable-muxer=framehash --enable-encoder=pcm_s16le,rawvideo --enable-filter=aresample
+            make -j4 ffmpeg
+            cc -I. "$GITHUB_WORKSPACE/Tests/Automation/a2_metadata_regression.c" libavcodec/libavcodec.a libavutil/libavutil.a -lm -pthread -o a2-metadata
+            echo "A2_LINKED arm=$arm"
+          done
+      - name: Compare PCM, frame hashes, metadata and lifecycle
+        run: python3 Scripts/a2-functional-regression.py compare "$RUNNER_TEMP/a2-fixtures" "$RUNNER_TEMP/a2-base" "$RUNNER_TEMP/a2-candidate"
