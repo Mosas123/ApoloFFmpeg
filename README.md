@@ -12,6 +12,10 @@
   <a href="LICENSES/README.md">Third-party licenses</a>
 </p>
 
+<p align="center">
+  <a href="https://buymeacoffee.com/Jguba"><img src="https://img.shields.io/badge/Buy%20Me%20a%20Coffee-FFDD00?style=for-the-badge&logo=buymeacoffee&logoColor=black" alt="Buy Me a Coffee"></a>
+</p>
+
 > [!IMPORTANT]
 > **Independent distribution · migration in progress.** ApoloFFmpeg is not the official FFmpeg project and is not yet a drop-in, separately versioned replacement for ApoloEngine's production dependency. The imported `apolo-union` baseline uses existing `Aether*` SwiftPM products and binary names. We will preserve those until a separately tested consumer migration is ready.
 
