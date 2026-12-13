@@ -1182,19 +1182,19 @@ EOF
     # Info.plist: App Store submission rejects bundles missing
     # CFBundleShortVersionString or MinimumOSVersion (ITMS-90057,
     # ITMS-90360), and ALSO rejects when an embedded framework's
-    # MinimumOSVersion is *lower* than the host app's deployment
-    # target (ITMS-90208). We pick floors that match the apps that
-    # actually consume this build (JellySeeTV is tvOS 26+).
+    # MinimumOSVersion must match Package.swift's declared floors:
+    # iOS/tvOS 16, macOS 14, visionOS 1. A higher Info.plist floor
+    # (e.g. the SDK default 26) makes the strict deployment gate fail.
     local MIN_OS SUPPORTED_PLATFORM
     case "${PLATFORM}" in
-        ios)         MIN_OS="26.0"; SUPPORTED_PLATFORM="iPhoneOS" ;;
-        isimulator)  MIN_OS="26.0"; SUPPORTED_PLATFORM="iPhoneSimulator" ;;
-        tvos)        MIN_OS="26.0"; SUPPORTED_PLATFORM="AppleTVOS" ;;
-        tvsimulator) MIN_OS="26.0"; SUPPORTED_PLATFORM="AppleTVSimulator" ;;
+        ios)         MIN_OS="16.0"; SUPPORTED_PLATFORM="iPhoneOS" ;;
+        isimulator)  MIN_OS="16.0"; SUPPORTED_PLATFORM="iPhoneSimulator" ;;
+        tvos)        MIN_OS="16.0"; SUPPORTED_PLATFORM="AppleTVOS" ;;
+        tvsimulator) MIN_OS="16.0"; SUPPORTED_PLATFORM="AppleTVSimulator" ;;
         xros)        MIN_OS="1.0";  SUPPORTED_PLATFORM="XROS" ;;
         xrsimulator) MIN_OS="1.0";  SUPPORTED_PLATFORM="XRSimulator" ;;
         macos)       MIN_OS="14.0"; SUPPORTED_PLATFORM="MacOSX" ;;
-        *)           MIN_OS="26.0"; SUPPORTED_PLATFORM="iPhoneOS" ;;
+        *)           MIN_OS="16.0"; SUPPORTED_PLATFORM="iPhoneOS" ;;
     esac
 
     cat > "${FW_DIR}/Info.plist" << EOF
