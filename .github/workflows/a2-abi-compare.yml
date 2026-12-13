@@ -1,0 +1,39 @@
+name: A2 ABI/export compare
+
+on:
+  workflow_dispatch:
+    inputs:
+      base_ref:
+        description: Base build commit
+        required: true
+        default: 1888b40e32b236b471a87d82595c14e7a9c96287
+      candidate_ref:
+        description: Candidate build commit
+        required: true
+        default: d2d3b71
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    runs-on: macos-15-intel
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6.0.2
+        with:
+          fetch-depth: 0
+      - name: Fetch build commits
+        run: |
+          git fetch origin "${{ inputs.base_ref }}"
+          git fetch origin "${{ inputs.candidate_ref }}"
+      - name: Compare ABI, exports and minOS
+        run: |
+          python3 Scripts/compare_a2_builds.py \
+            "${{ inputs.base_ref }}" "${{ inputs.candidate_ref }}"
+      - name: Upload report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: a2-abi-report
+          path: a2-abi-report.json
