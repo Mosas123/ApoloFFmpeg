@@ -1,0 +1,26 @@
+name: A2 build dependency bootstrap smoke
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  deps:
+    runs-on: macos-15-intel
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6.0.2
+      - name: Bootstrap build dependencies
+        run: Scripts/install-a2-build-deps.sh
+      - name: Confirm toolchain
+        run: |
+          xcodebuild -version
+          swift --version
+          autoconf --version | head -1
+          automake --version | head -1
+          nasm -v
+          ninja --version
+          meson --version
+          pkg-config --version
